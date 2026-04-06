@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Mühle Online - Mobile & P2P</title>
+    <title>Mühle Online - 3-Stellige ID</title>
     <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
     <style>
         :root {
@@ -27,7 +27,6 @@
             display: flex; flex-direction: column; align-items: center;
         }
 
-        /* Netzwerk-Leiste */
         .net-bar {
             width: 100%; background: #fff; padding: 10px;
             display: flex; flex-wrap: wrap; justify-content: center;
@@ -85,23 +84,22 @@
             to { filter: drop-shadow(0 0 15px var(--danger)); }
         }
 
-        input { padding: 6px; border-radius: 10px; border: 1px solid #ccc; font-size: 14px; }
-        .id-badge { background: #eee; padding: 4px 10px; border-radius: 10px; font-family: monospace; font-size: 14px; }
-        .online-dot { color: var(--online-color); font-weight: bold; }
+        input { width: 80px; padding: 6px; border-radius: 10px; border: 1px solid #ccc; font-size: 16px; text-align: center; }
+        .id-badge { background: #333; color: #fff; padding: 4px 12px; border-radius: 10px; font-family: monospace; font-size: 18px; font-weight: bold; }
     </style>
 </head>
 <body>
 
     <div class="net-bar">
-        <div>ID: <span id="my-id" class="id-badge">Lädt...</span></div>
-        <input type="text" id="peer-id-input" placeholder="Partner-ID">
-        <button onclick="connectToPeer()">Verbinden</button>
-        <button id="restart-btn" onclick="requestReset()">Neustart</button>
+        <div>ID: <span id="my-id" class="id-badge">...</span></div>
+        <input type="number" id="peer-id-input" placeholder="123" pattern="\d*">
+        <button onclick="connectToPeer()">Beitreten</button>
+        <button id="restart-btn" onclick="requestReset()">Neu</button>
     </div>
 
     <div class="header">
         <h1>Mühle Online</h1>
-        <div id="status-box">Warte auf Verbindung...</div>
+        <div id="status-box">Verbindung wird aufgebaut...</div>
     </div>
 
     <div class="board-container">
@@ -109,14 +107,29 @@
     </div>
 
     <script>
-        // --- NETZWERK LOGIK ---
-        const peer = new Peer();
+        // --- PEER JS MIT 3-STELLIGER ID ---
+        
+        // Generiert eine zufällige 3-stellige Zahl (100-999)
+        const random3DigitId = Math.floor(100 + Math.random() * 900).toString();
+        const peer = new Peer(random3DigitId); 
+        
         let conn = null;
-        let myRole = null; // 'W' oder 'B'
+        let myRole = null; 
 
-        peer.on('open', id => document.getElementById('my-id').innerText = id);
+        peer.on('open', id => {
+            document.getElementById('my-id').innerText = id;
+            document.getElementById('status-box').innerText = "Bereit! Gib deinem Partner die ID " + id;
+        });
 
-        // Host empfängt Verbindung
+        // Fehlerbehandlung (Falls ID schon vergeben)
+        peer.on('error', err => {
+            if (err.type === 'unavailable-id') {
+                alert("ID " + random3DigitId + " ist leider belegt. Lade die Seite neu für eine neue ID.");
+            } else {
+                console.error(err);
+            }
+        });
+
         peer.on('connection', c => {
             if (conn) return; 
             conn = c;
@@ -124,7 +137,6 @@
             setupConnection();
         });
 
-        // Gast verbindet sich
         function connectToPeer() {
             const id = document.getElementById('peer-id-input').value;
             if (!id) return;
@@ -135,15 +147,12 @@
 
         function setupConnection() {
             conn.on('open', () => {
-                document.getElementById('status-box').innerText = "Verbunden! Weiß beginnt.";
+                document.getElementById('status-box').innerText = "Verbunden! Spiel startet.";
                 resetGame();
             });
             conn.on('data', data => {
-                if (data.type === 'move') {
-                    applyRemoteMove(data);
-                } else if (data.type === 'reset') {
-                    resetGame();
-                }
+                if (data.type === 'move') applyRemoteMove(data);
+                else if (data.type === 'reset') resetGame();
             });
         }
 
@@ -182,7 +191,6 @@
 
         function handleNodeClick(index) {
             if (!conn || !conn.open || gameOver) return;
-            // Nur ziehen wenn man dran ist (außer in Phase 3 muss der aktive Spieler schlagen)
             if (currentPlayer !== myRole) return;
 
             if (phase === 3) {
@@ -275,7 +283,6 @@
             else box.innerText = `${pName} ist dran (${phase === 1 ? 'Setzen' : 'Ziehen'})`;
             box.style.background = (phase === 3) ? "var(--danger)" : "#fff";
             box.style.color = (phase === 3) ? "#fff" : "#555";
-            // Zeige an, ob man selbst dran ist
             if (currentPlayer === myRole) box.style.boxShadow = "0 0 15px var(--online-color)";
             else box.style.boxShadow = "none";
         }
