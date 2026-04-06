@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Mühle Online - Mobile & P2P</title>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #f8f9fa;
+            --line-color: #333;
+            --player1-color: #ffffff;
+            --player2-color: #222222;
+            --highlight: #00acc1;
+            --danger: #e53935;
+            --online-color: #4caf50;
+        }
+
+        * { box-sizing: border-box; }
+
+        html, body {
+            margin: 0; padding: 0;
+            width: 100vw; height: 100dvh;
+            overflow: hidden;
+            background-color: var(--bg-color);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex; flex-direction: column; align-items: center;
+        }
+
+        /* Netzwerk-Leiste */
+        .net-bar {
+            width: 100%; background: #fff; padding: 10px;
+            display: flex; flex-wrap: wrap; justify-content: center;
+            gap: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); z-index: 20;
+        }
+
+        .header {
+            height: 100px; width: 100%;
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            flex-shrink: 0; position: relative; 
+        }
+
+        h1 { margin: 5px 0; font-size: 24px; color: #333; }
+        
+        #status-box {
+            background: #fff; padding: 8px 20px; border-radius: 20px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            font-size: 15px; font-weight: bold; color: #555;
+            text-align: center; transition: all 0.3s ease;
+            max-width: 90%;
+        }
+
+        #restart-btn {
+            padding: 8px 16px; background: #333; color: white;
+            border: none; border-radius: 20px; cursor: pointer;
+            font-weight: bold; font-size: 13px;
+        }
+
+        .board-container {
+            flex-grow: 1; width: 100%;
+            display: flex; align-items: center; justify-content: center;
+            padding: 10px;
+        }
+
+        svg {
+            width: min(95vw, calc(100dvh - 230px));
+            height: min(95vw, calc(100dvh - 230px));
+            filter: drop-shadow(0 10px 15px rgba(0,0,0,0.1));
+            background: #e9ecef; border-radius: 10px;
+            touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+        }
+
+        line, rect { fill: none; stroke: var(--line-color); stroke-width: 6; }
+
+        .node-group { cursor: pointer; }
+        .node { fill: transparent; stroke: transparent; stroke-width: 4; transition: all 0.2s ease; }
+        .node.player1 { fill: var(--player1-color); stroke: #ccc; }
+        .node.player2 { fill: var(--player2-color); stroke: #000; }
+        .node.selected { stroke: var(--highlight); stroke-width: 6; }
+        .node.removable { stroke: var(--danger); stroke-width: 6; animation: pulse 1s infinite alternate; }
+
+        @keyframes pulse {
+            from { filter: drop-shadow(0 0 4px var(--danger)); }
+            to { filter: drop-shadow(0 0 15px var(--danger)); }
+        }
+
+        input { padding: 6px; border-radius: 10px; border: 1px solid #ccc; font-size: 14px; }
+        .id-badge { background: #eee; padding: 4px 10px; border-radius: 10px; font-family: monospace; font-size: 14px; }
+        .online-dot { color: var(--online-color); font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div class="net-bar">
+        <div>ID: <span id="my-id" class="id-badge">Lädt...</span></div>
+        <input type="text" id="peer-id-input" placeholder="Partner-ID">
+        <button onclick="connectToPeer()">Verbinden</button>
+        <button id="restart-btn" onclick="requestReset()">Neustart</button>
+    </div>
+
+    <div class="header">
+        <h1>Mühle Online</h1>
+        <div id="status-box">Warte auf Verbindung...</div>
+    </div>
+
+    <div class="board-container">
+        <svg id="board" viewBox="0 0 600 600"></svg>
+    </div>
+
+    <script>
+        // --- NETZWERK LOGIK ---
+        const peer = new Peer();
+        let conn = null;
+        let myRole = null; // 'W' oder 'B'
+
+        peer.on('open', id => document.getElementById('my-id').innerText = id);
+
+        // Host empfängt Verbindung
+        peer.on('connection', c => {
+            if (conn) return; 
+            conn = c;
+            myRole = 'W';
+            setupConnection();
+        });
+
+        // Gast verbindet sich
+        function connectToPeer() {
+            const id = document.getElementById('peer-id-input').value;
+            if (!id) return;
+            conn = peer.connect(id);
+            myRole = 'B';
+            setupConnection();
+        }
+
+        function setupConnection() {
+            conn.on('open', () => {
+                document.getElementById('status-box').innerText = "Verbunden! Weiß beginnt.";
+                resetGame();
+            });
+            conn.on('data', data => {
+                if (data.type === 'move') {
+                    applyRemoteMove(data);
+                } else if (data.type === 'reset') {
+                    resetGame();
+                }
+            });
+        }
+
+        function sendMove(moveData) {
+            if (conn && conn.open) conn.send({ type: 'move', ...moveData });
+        }
+
+        function requestReset() {
+            if (conn && conn.open) {
+                resetGame();
+                conn.send({ type: 'reset' });
+            }
+        }
+
+        // --- SPIEL LOGIK ---
+        const points = [[50,50],[300,50],[550,50],[550,300],[550,550],[300,550],[50,550],[50,300],[150,150],[300,150],[450,150],[450,300],[450,450],[300,450],[150,450],[150,300],[250,250],[300,250],[350,250],[350,300],[350,350],[300,350],[250,350],[250,300]];
+        const adjacency = [[1,7],[0,2,9],[1,3],[2,4,11],[3,5],[4,6,13],[5,7],[0,6,15],[9,15],[8,10,1,17],[9,11],[10,12,3,19],[11,13],[12,14,5,21],[13,15],[14,8,7,23],[17,23],[16,18,9],[17,19],[18,20,11],[19,21],[20,22,13],[21,23],[22,16,15]];
+        const mills = [[0,1,2],[2,3,4],[4,5,6],[6,7,0],[8,9,10],[10,11,12],[12,13,14],[14,15,8],[16,17,18],[18,19,20],[20,21,22],[22,23,16],[1,9,17],[3,11,19],[5,13,21],[7,15,23]];
+
+        let board = Array(24).fill(null);
+        let currentPlayer = 'W';
+        let phase = 1;
+        let unplacedPieces = { W: 9, B: 9 };
+        let piecesOnBoard = { W: 0, B: 0 };
+        let selectedNode = null;
+        let gameOver = false;
+
+        function initBoard() {
+            const svg = document.getElementById('board');
+            let html = '<rect x="50" y="50" width="500" height="500" /><rect x="150" y="150" width="300" height="300" /><rect x="250" y="250" width="100" height="100" /><line x1="300" y1="50" x2="300" y2="250" /><line x1="300" y1="350" x2="300" y2="550" /><line x1="50" y1="300" x2="250" y2="300" /><line x1="350" y1="300" x2="550" y2="300" />';
+            points.forEach((p, index) => {
+                html += `<g class="node-group" onclick="handleNodeClick(${index})"><circle cx="${p[0]}" cy="${p[1]}" r="45" fill="transparent" pointer-events="all" /><circle id="node-${index}" cx="${p[0]}" cy="${p[1]}" r="22" class="node" /></g>`;
+            });
+            svg.innerHTML = html;
+        }
+
+        function handleNodeClick(index) {
+            if (!conn || !conn.open || gameOver) return;
+            // Nur ziehen wenn man dran ist (außer in Phase 3 muss der aktive Spieler schlagen)
+            if (currentPlayer !== myRole) return;
+
+            if (phase === 3) {
+                if (executeRemove(index)) sendMove({ act: 'rem', idx: index });
+            } else if (phase === 1) {
+                if (executePlace(index)) sendMove({ act: 'pla', idx: index });
+            } else if (phase === 2) {
+                const oldSel = selectedNode;
+                if (executeMove(index)) {
+                    if (selectedNode === null && oldSel !== null) sendMove({ act: 'mov', idx: index, from: oldSel });
+                }
+            }
+        }
+
+        function applyRemoteMove(d) {
+            if (d.act === 'pla') executePlace(d.idx);
+            if (d.act === 'rem') executeRemove(d.idx);
+            if (d.act === 'mov') { selectedNode = d.from; executeMove(d.idx); }
+        }
+
+        function executePlace(index) {
+            if (board[index] !== null) return false;
+            board[index] = currentPlayer;
+            unplacedPieces[currentPlayer]--;
+            piecesOnBoard[currentPlayer]++;
+            if (checkForMill(index, currentPlayer)) phase = 3;
+            else { switchPlayer(); checkIfPlacePhaseOver(); }
+            renderAll(); return true;
+        }
+
+        function executeMove(index) {
+            if (board[index] === currentPlayer) { selectedNode = (selectedNode === index ? null : index); renderAll(); return true; }
+            if (selectedNode !== null && board[index] === null) {
+                if (piecesOnBoard[currentPlayer] <= 3 || adjacency[selectedNode].includes(index)) {
+                    board[index] = currentPlayer; board[selectedNode] = null; selectedNode = null;
+                    if (checkForMill(index, currentPlayer)) phase = 3;
+                    else { switchPlayer(); checkWinCondition(); }
+                    renderAll(); return true;
+                }
+            }
+            return false;
+        }
+
+        function executeRemove(index) {
+            const opp = currentPlayer === 'W' ? 'B' : 'W';
+            if (board[index] !== opp) return false;
+            if (isPartOfMill(index, opp) && !allOpponentPiecesInMill(opp)) return false;
+            board[index] = null; piecesOnBoard[opp]--;
+            phase = (unplacedPieces.W === 0 && unplacedPieces.B === 0) ? 2 : 1;
+            switchPlayer(); checkWinCondition(); renderAll(); return true;
+        }
+
+        function checkForMill(index, player) { return mills.some(m => m.includes(index) && m.every(p => board[p] === player)); }
+        function isPartOfMill(index, player) { return checkForMill(index, player); }
+        function allOpponentPiecesInMill(opp) { return board.every((v, i) => v !== opp || isPartOfMill(i, opp)); }
+        function switchPlayer() { currentPlayer = currentPlayer === 'W' ? 'B' : 'W'; }
+        function checkIfPlacePhaseOver() { if (unplacedPieces.W === 0 && unplacedPieces.B === 0) phase = 2; }
+
+        function checkWinCondition() {
+            if (phase === 1) return;
+            const opp = currentPlayer;
+            const hasMove = adjacency.some((list, i) => board[i] === opp && list.some(a => board[a] === null));
+            if (piecesOnBoard[opp] < 3 || (piecesOnBoard[opp] > 3 && !hasMove)) {
+                gameOver = true;
+                const winner = opp === 'W' ? 'Schwarz' : 'Weiß';
+                document.getElementById('status-box').innerHTML = `🎉 ${winner} GEWINNT! 🎉`;
+            }
+        }
+
+        function renderAll() {
+            updateStatusText();
+            for (let i = 0; i < 24; i++) {
+                const el = document.getElementById(`node-${i}`);
+                let cn = 'node';
+                if (board[i] === 'W') cn += ' player1';
+                if (board[i] === 'B') cn += ' player2';
+                if (i === selectedNode) cn += ' selected';
+                if (phase === 3 && board[i] === (currentPlayer === 'W' ? 'B' : 'W')) {
+                    if (!isPartOfMill(i, board[i]) || allOpponentPiecesInMill(board[i])) cn += ' removable';
+                }
+                el.setAttribute('class', cn);
+            }
+        }
+
+        function updateStatusText() {
+            if (gameOver) return;
+            const box = document.getElementById('status-box');
+            const pName = currentPlayer === 'W' ? 'Weiß' : 'Schwarz';
+            if (phase === 3) box.innerText = `Mühle! ${pName} schlägt einen Stein.`;
+            else box.innerText = `${pName} ist dran (${phase === 1 ? 'Setzen' : 'Ziehen'})`;
+            box.style.background = (phase === 3) ? "var(--danger)" : "#fff";
+            box.style.color = (phase === 3) ? "#fff" : "#555";
+            // Zeige an, ob man selbst dran ist
+            if (currentPlayer === myRole) box.style.boxShadow = "0 0 15px var(--online-color)";
+            else box.style.boxShadow = "none";
+        }
+
+        function resetGame() {
+            board = Array(24).fill(null); currentPlayer = 'W'; phase = 1; unplacedPieces = { W: 9, B: 9 }; piecesOnBoard = { W: 0, B: 0 }; selectedNode = null; gameOver = false;
+            renderAll();
+        }
+
+        initBoard();
+    </script>
+</body>
+</html>
